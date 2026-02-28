@@ -120,13 +120,19 @@ static void btstack_run_loop_zephyr_execute(void) {
     btstack_linked_list_iterator_t it;
     btstack_run_loop_zephyr_exit_requested = false;
 
-    k_poll_signal_init( &signal );
+    // Signal already initialized in btstack_run_loop_init.
+    // Don't reset - there may be pending callbacks from before execute() started
+    // (e.g., HCI Reset Complete received during uni_init on ESP32).
 
     btstack_data_source_t *ds = &signal_data_source;
     btstack_run_loop_set_data_source_handle(ds, &signal_variable);
     btstack_run_loop_set_data_source_handler(ds, &btstack_run_loop_zephyr_signal_handler);
     btstack_run_loop_add_data_source(ds);
     btstack_run_loop_enable_data_source_callbacks(ds, DATA_SOURCE_CALLBACK_READ);
+
+    // Process any callbacks registered before the run loop started
+    // (e.g., VHCI packets received during transport_open / uni_init)
+    btstack_run_loop_base_execute_callbacks();
 
     const uint32_t state_mask =
         K_POLL_STATE_SEM_AVAILABLE |
@@ -189,6 +195,10 @@ static void btstack_run_loop_zephyr_execute_on_main_thread(btstack_context_callb
 
 static void btstack_run_loop_zephyr_btstack_run_loop_init(void){
     btstack_run_loop_base_init();
+    // Initialize signal early so VHCI callbacks can safely raise it
+    // before btstack_run_loop_execute() starts. On ESP32, the BT controller
+    // task sends HCI events as soon as the VHCI callback is registered.
+    k_poll_signal_init(&signal);
 }
 
 static void btstack_run_loop_zephyr_poll_data_sources_from_irq(void) {
